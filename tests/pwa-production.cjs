@@ -14,7 +14,8 @@ const ctx={URL,console,self:{location:{origin:new URL(scope).origin},registratio
 vm.runInNewContext(sw,ctx);
 (async()=>{
 let installing;handlers.install({waitUntil:p=>installing=p});await installing;
-assert.equal(cached.size,6);
+assert.equal(cached.size,8);
+for(const icon of manifest.icons)assert.ok(cached.has(new URL(icon.src,scope).href),icon.src);
 assert.ok(cached.has(new URL('./milft-drive-v11-production.js?v=20261119-drive-status-67-01',scope).href),'Versioned Drive JS pre-cached');
 for(const path of ['','index.html',app]){
 let response;handlers.fetch({request:{url:new URL(path,scope).href,method:'GET',mode:'navigate'},respondWith:p=>response=p});
