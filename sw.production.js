@@ -1,5 +1,5 @@
 /* MILFT Tournois V1.1 — application shell only, never cache private JSON exports. */
-const CACHE='milft-production-shell-v1-20261119-drive-status-67-01';
+const CACHE='milft-production-shell-v1-20261130-icon';
 const APP='./MILFT_Tournois_V1_1_PRODUCTION_PRETE_2026-11-17.html';
 const SHELL=[APP,'./index.html','./manifest.production.webmanifest','./MILFT_Tournois_192.png','./MILFT_Tournois_512.png','./milft-drive-v11-production.js?v=20261119-drive-status-67-01'];
 self.addEventListener('install',event=>{
