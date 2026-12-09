@@ -1720,7 +1720,7 @@ function updateMonsterRoundLimits(){
 }
 function createMonster(e){e.preventDefault();const f=e.target,ids=[...f.querySelectorAll('[name=participants]:checked')].map(x=>x.value);const season=f.elements.namedItem('seasonMode').value==='season';if(ids.length<4)return alert('Sélectionne au moins 4 joueurs.');const maxRounds=ids.length%4===0?12:24;const meetEveryone=!season&&!!f.elements.namedItem('meetEveryone')?.checked;const roundsValue=meetEveryone?'':f.elements.namedItem('rounds').value;const selectedRounds=roundsValue===''?null:Number(roundsValue);if(!season&&selectedRounds!==null&&(!Number.isInteger(selectedRounds)||selectedRounds<2||selectedRounds>maxRounds))return alert('Choisis entre 2 et '+maxRounds+' tours pour cet effectif.');const kind=f.elements.namedItem('format').value;const t={id:uid(),name:f.elements.namedItem('name').value.trim(),date:new Date().toISOString().slice(0,10),mode:'monster',monsterMode:season?'season':'mini',presence:{},roster:db.players.filter(p=>ids.includes(p.id)).map(p=>({...p})),matches:[],tables:Array.from({length:+f.elements.namedItem('tables').value},(_,i)=>({id:i+1,state:'free'})),roundLimit:season?null:selectedRounds,...(meetEveryone?{meetEveryone:true}:{}),monsterRotation:ids.length%4!==0,currentRound:0,target:kind==='bo3'||kind==='bo5'?5:+kind,bestOf:kind==='bo5'?5:kind==='bo3'?3:1,draw:false,closed:false,created:Date.now()};if(!season)makeMonsterMiniRound(t);else t.roster.forEach(p=>t.presence[p.id]=true);db.tournaments.push(t);db.selected=t.id;tab=season?'live-detail':'live';save();flash(season?'Championnat saisonnier créé. Sélectionne les présents et lance la première séance.':'Monster DYP créé : tour 1 prêt.');window.scrollTo(0,0);}
 function monsterStats(t){const r=Object.fromEntries(t.roster.map(p=>[p.id,{id:p.id,name:milftPlayerDisplay(t,p.id,true),played:0,win:0,pts:0,diff:0}]));for(const m of t.matches.filter(x=>x.status==='done'&&x.score&&Number.isFinite(x.score.a)&&Number.isFinite(x.score.b)&&Array.isArray(x.teamA)&&Array.isArray(x.teamB)&&[...x.teamA,...x.teamB].every(id=>r[id]))){const sa=m.score.a,sb=m.score.b;for(const id of m.teamA){r[id].played++;r[id].pts+=sa>sb?2:sa===sb?1:0;r[id].win+=sa>sb?1:0;r[id].diff+=t.monsterMode==='season'&&Array.isArray(m.sets)&&m.sets.length?m.sets.reduce((v,set)=>v+set.a-set.b,0):sa-sb}for(const id of m.teamB){r[id].played++;r[id].pts+=sb>sa?2:sa===sb?1:0;r[id].win+=sb>sa?1:0;r[id].diff+=t.monsterMode==='season'&&Array.isArray(m.sets)&&m.sets.length?m.sets.reduce((v,set)=>v+set.b-set.a,0):sb-sa}}return Object.values(r).sort((a,b)=>b.pts-a.pts||b.diff-a.diff||a.name.localeCompare(b.name))}
-function monsterMissingOpponents(t){
+function monsterOpponentCoverage(t){
  const key=(a,b)=>JSON.stringify([a,b].sort());
  const met=new Set();
  for(const m of t.matches){
@@ -1728,11 +1728,13 @@ function monsterMissingOpponents(t){
   for(const a of m.teamA)for(const b of m.teamB)met.add(key(a,b));
  }
  const ids=t.roster.map(p=>p.id);
+ let remaining=0,first=null;
  for(let i=0;i<ids.length;i++)for(let j=i+1;j<ids.length;j++){
-  if(!met.has(key(ids[i],ids[j])))return [ids[i],ids[j]];
+  if(!met.has(key(ids[i],ids[j]))){remaining++;first??=[ids[i],ids[j]];}
  }
- return null;
+ return {remaining,first,total:ids.length*(ids.length-1)/2};
 }
+function monsterMissingOpponents(t){return monsterOpponentCoverage(t).first;}
 function makeMonsterRound(t,chosenIds,requiredOpponents){const ids=chosenIds||t.roster.map(p=>p.id);if(ids.length<4||ids.length%4)throw Error('Le nombre de joueurs affectés doit être multiple de quatre');const partners=new Map(),opponents=new Map();for(const m of t.matches){for(const team of [m.teamA,m.teamB]){const k=[...team].sort().join('|');partners.set(k,(partners.get(k)||0)+1)}for(const a of m.teamA)for(const b of m.teamB){const k=[a,b].sort().join('|');opponents.set(k,(opponents.get(k)||0)+1)}}const rank=monsterStats(t),points=Object.fromEntries(rank.map(x=>[x.id,x.pts]));let best=null;for(let attempt=0;attempt<350;attempt++){const shuffled=[...ids];for(let j=shuffled.length-1;j>0;j--){const k=Math.floor(Math.random()*(j+1));[shuffled[j],shuffled[k]]=[shuffled[k],shuffled[j]]}if(requiredOpponents)shuffled.splice(0,shuffled.length,...requiredOpponents,...shuffled.filter(id=>!requiredOpponents.includes(id)));const games=[];let cost=0;for(let i=0;i<shuffled.length;i+=4){const q=shuffled.slice(i,i+4),choices=[[[q[0],q[1]],[q[2],q[3]]],[[q[0],q[2]],[q[1],q[3]]],[[q[0],q[3]],[q[1],q[2]]]];let choice=null;for(const [a,b] of choices){if(i===0&&requiredOpponents&&[a,b].some(team=>requiredOpponents.every(id=>team.includes(id))))continue;const pc=partners.get([...a].sort().join('|'))||0,pd=partners.get([...b].sort().join('|'))||0;let c=pc*100+pd*100;for(const x of a)for(const y of b)c+=(opponents.get([x,y].sort().join('|'))||0)*10;c+=Math.abs(points[a[0]]+points[a[1]]-points[b[0]]-points[b[1]])*.5;if(!choice||c<choice.cost)choice={a,b,cost:c}}cost+=choice.cost;games.push(choice)}if(!best||cost<best.cost)best={games,cost}}t.currentRound++;for(const g of best.games){const id=uid();t.matches.push({id,round:t.currentRound,a:'a'+id,b:'b'+id,teamA:g.a,teamB:g.b,status:'waiting',score:null,sets:[],table:null})}}
 function monsterParticipation(t){
  const counts=Object.fromEntries(t.roster.map(p=>[p.id,0]));
@@ -2411,25 +2413,50 @@ function planSave(){localStorage.setItem(PLAN_KEY,JSON.stringify(plan))}
 function planNum(x,min,max){return Math.min(max,Math.max(min,Number(x)||min))}
 function planTime(s){const [h,m]=String(s||'09:00').split(':').map(Number);return (h||0)*60+(m||0)}
 function planClock(m){let n=Math.round(m);return `${String(Math.floor(n/60)%24).padStart(2,'0')}h${String(n%60).padStart(2,'0')}${n>=1440?' (+1j)':''}`}
-function planCount(e){const n=planNum(e.entrants,2,512),rounds=planNum(e.rounds,1,30),q=planNum(e.qualifiers,2,512);const bracket=Math.max(0,Math.min(q,n)-1);const b=Math.max(0,planNum(e.bracketB||0,0,512)-1);return {pools:Math.ceil(n/2)*rounds,bracket,b};}
-function planStages(e,pr){const c=planCount(e),done=pr||{};return [{type:'pools',label:'Qualifications',total:c.pools,remaining:Math.max(0,c.pools-(+done.poolsDone||0)),duration:planNum(e.poolMin,1,180)},{type:'bracket',label:'Tableau A',total:c.bracket,remaining:Math.max(0,c.bracket-(+done.bracketDone||0)),duration:planNum(e.bracketMin,1,240)},{type:'b',label:'Tableau B',total:c.b,remaining:Math.max(0,c.b-(+done.bDone||0)),duration:planNum(e.bracketMin,1,240)}]}
+function planMonsterRound(e){
+ const entrants=planNum(e.entrants,4,256);
+ return {entrants,matches:Math.floor(entrants/4),rests:entrants%4,rounds:planNum(e.rounds,1,100)};
+}
+function planCount(e){
+ if(e.format==='monster'){const m=planMonsterRound(e);return {pools:m.matches*m.rounds,bracket:0,b:0};}
+ const n=planNum(e.entrants,2,512),rounds=planNum(e.rounds,1,30),q=planNum(e.qualifiers,2,512);const bracket=Math.max(0,Math.min(q,n)-1);const b=Math.max(0,planNum(e.bracketB||0,0,512)-1);return {pools:Math.ceil(n/2)*rounds,bracket,b};}
+function planStages(e,pr){
+ if(e.format==='monster'){
+  const m=planMonsterRound(e);
+  let done=planNum(pr?.poolsDone||0,0,m.matches*m.rounds);
+  return Array.from({length:m.rounds},()=>{
+   const remaining=m.matches-Math.min(done,m.matches);
+   done=Math.max(0,done-m.matches);
+   return {type:'monster',remaining,duration:planNum(e.poolMin,1,180),pauseAfter:0};
+  });
+ }
+ const c=planCount(e),done=pr||{};return [{type:'pools',label:'Qualifications',total:c.pools,remaining:Math.max(0,c.pools-(+done.poolsDone||0)),duration:planNum(e.poolMin,1,180)},{type:'bracket',label:'Tableau A',total:c.bracket,remaining:Math.max(0,c.bracket-(+done.bracketDone||0)),duration:planNum(e.bracketMin,1,240)},{type:'b',label:'Tableau B',total:c.b,remaining:Math.max(0,c.b-(+done.bDone||0)),duration:planNum(e.bracketMin,1,240)}]}
 /* Planification indicative par lots : partage de tables entre compétitions, étapes séquentielles par compétition. */
 function planEstimate(withProgress=false){const cap=planNum(plan.tables,1,100),gap=planNum(plan.breakMin,0,120);const events=plan.events.map((e,i)=>({e,i,stages:planStages(e,withProgress?plan.progress[i]:null),stage:0,ready:planTime(e.start),end:planTime(e.start)}));const availability=Array(cap).fill(0);let guard=0;
 while(events.some(x=>x.stage<x.stages.length)&&guard++<10000){const choices=events.filter(x=>x.stage<x.stages.length).map(x=>({x,s:x.stages[x.stage]}));for(const c of choices){if(c.s.remaining===0){c.x.stage++;continue}}
 const pending=choices.filter(c=>c.s.remaining>0);if(!pending.length)continue;
 let best=null;for(const c of pending){const t=Math.max(c.x.ready,Math.min(...availability));if(!best||t<best.t||(t===best.t&&c.x.i<best.c.x.i))best={c,t}}
-const {x,s}=best.c;const table=availability.indexOf(Math.min(...availability));const start=Math.max(x.ready,availability[table]);const finish=start+s.duration;availability[table]=finish;s.remaining--;x.end=Math.max(x.end,finish);if(s.remaining===0){x.stage++;x.ready=finish+gap}}
+const {x,s}=best.c;const table=availability.indexOf(Math.min(...availability));const start=Math.max(x.ready,availability[table]);const finish=start+s.duration;availability[table]=finish;s.remaining--;x.end=Math.max(x.end,finish);if(s.remaining===0){x.stage++;x.ready=x.end+(s.pauseAfter??gap)}}
 return {events,finish:Math.max(...events.map(x=>x.end)),guard};}
-function planUpdate(i,key,value){if(i===-1)plan[key]=Number(value);else plan.events[i][key]=['name','start'].includes(key)?String(value):Number(value);planSave();render()}
+function planUpdate(i,key,value){if(i===-1)plan[key]=Number(value);else plan.events[i][key]=['name','start','format','monsterPlan'].includes(key)?String(value):Number(value);planSave();render();if(i>=0){const card=document.getElementById('plan-event-'+i);if(card)card.open=true;}}
 function planProgress(i,key,value){plan.progress[i][key]=Math.max(0,Math.floor(Number(value)||0));planSave();render()}
 function planResetProgress(){if(!confirm('Réinitialiser les chiffres d’avancement ? Les tournois et joueurs ne seront pas modifiés.'))return;plan.progress=plan.events.map(()=>({poolsDone:0,bracketDone:0,bDone:0}));planSave();render()}
 function planInput(i,key,label,min,max){const e=plan.events[i];return `<div class="field"><label>${label}</label><input type="number" min="${min}" max="${max}" value="${e[key]}" onchange="planUpdate(${i},'${key}',this.value)"></div>`}
-function planCards(){return plan.events.map((e,i)=>`<details class="item milft-sim-event" ${i===0?'open':''}><summary><strong>${esc(e.name)}</strong><span class="muted">${esc(e.start)} · ${e.entrants} joueurs/équipes · ${e.rounds} tours</span></summary><div class="grid"><div class="field"><label>Nom</label><input value="${esc(e.name)}" onchange="planUpdate(${i},'name',this.value)"></div><div class="field"><label>Début</label><input type="time" value="${esc(e.start)}" onchange="planUpdate(${i},'start',this.value)"></div>${planInput(i,'entrants','Joueurs ou équipes',2,512)}${planInput(i,'rounds','Tours de qualification',1,30)}${planInput(i,'poolMin','Durée match de poule (min)',1,180)}${planInput(i,'bracketMin','Durée match de tableau (min)',1,240)}${planInput(i,'qualifiers','Qualifiés tableau A',2,512)}${planInput(i,'bracketB','Participants tableau B (0 = aucun)',0,512)}</div><button class="mutedbtn" onclick="planRemove(${i})">Retirer cette compétition</button></details>`).join('')}
+function planCards(){return plan.events.map((e,i)=>`<details class="item milft-sim-event" id="plan-event-${i}" ${i===0?'open':''}><summary><strong>${esc(e.name)}</strong><span class="muted">${esc(e.start)} · ${e.entrants} ${e.format==='monster'?'joueurs · Monster DYP':'joueurs/équipes · '+e.rounds+' tours'}</span></summary><div class="grid"><div class="field"><label>Nom</label><input value="${esc(e.name)}" onchange="planUpdate(${i},'name',this.value)"></div><div class="field"><label>Début</label><input type="time" value="${esc(e.start)}" onchange="planUpdate(${i},'start',this.value)"></div><div class="field"><label>Format</label><select onchange="planUpdate(${i},'format',this.value)"><option value="classic">Poules et tableaux</option><option value="monster" ${e.format==='monster'?'selected':''}>Monster DYP</option></select></div>
+${e.format==='monster'?`
+ <div class="field"><label>Organisation</label><select onchange="planUpdate(${i},'monsterPlan',this.value)">
+ ${[['fixed','Tours définis'],['free','Tours libres'],['coverage','Tout le monde se rencontre'],['season','Championnat saisonnier']].map(([value,label])=>`<option value="${value}" ${e.monsterPlan===value?'selected':''}>${label}</option>`).join('')}
+ </select></div>
+ ${planInput(i,'entrants',e.monsterPlan==='season'?'Joueurs présents par séance':'Joueurs',4,256)}
+ ${planInput(i,'rounds',e.monsterPlan==='season'?'Séances simulées':['free','coverage'].includes(e.monsterPlan)?'Tours à simuler':'Nombre de tours',1,100)}
+ ${planInput(i,'poolMin','Durée d’un match (min)',1,180)}
+ <p class="muted">${planMonsterRound(e).matches} match(s) et ${planMonsterRound(e).rests} joueur(s) au repos par ${e.monsterPlan==='season'?'séance':'tour'}.${e.monsterPlan==='coverage'?' L’horaire utilise le nombre de tours saisi. Le tirage réel détermine quand toutes les paires se sont affrontées.':''}</p>
+ `:`${planInput(i,'entrants','Joueurs ou équipes',2,512)}${planInput(i,'rounds','Tours de qualification',1,30)}${planInput(i,'poolMin','Durée match de poule (min)',1,180)}${planInput(i,'bracketMin','Durée match de tableau (min)',1,240)}${planInput(i,'qualifiers','Qualifiés tableau A',2,512)}${planInput(i,'bracketB','Participants tableau B (0 = aucun)',0,512)}`}</div><button class="mutedbtn" onclick="planRemove(${i})">Retirer cette compétition</button></details>`).join('')}
 function planAdd(){if(plan.events.length>=6)return alert('Maximum 6 compétitions simultanées.');plan.events.push({name:'Compétition '+(plan.events.length+1),start:'14:00',entrants:16,rounds:4,poolMin:18,bracketMin:45,qualifiers:8,bracketB:0});plan.progress.push({poolsDone:0,bracketDone:0,bDone:0});planSave();render()}
 function planRemove(i){plan.events.splice(i,1);plan.progress.splice(i,1);planSave();render()}
 function planSummary(withProgress){const est=planEstimate(withProgress);return `<div class="card"><h2>Projection ${withProgress?'actualisée':'prévisionnelle'}</h2><div class="grid">${est.events.map(x=>`<div class="item"><strong>${esc(x.e.name)}</strong><div class="plan-clock">${planClock(x.end)}</div><small class="muted">Fin estimée</small></div>`).join('')}<div class="item"><strong>Fin de journée</strong><div class="plan-clock">${planClock(est.finish)}</div><small class="muted">Estimation indicative</small></div></div><p class="alert">Modèle de capacité simplifié : les tables sont partagées entre compétitions. Il ne simule pas encore les conflits de joueurs, les dépendances exactes des tableaux, ni la variabilité des durées. Les horaires ne sont pas des garanties.</p></div>`}
 function planShared(){return `<div class="grid"><div class="field"><label>Nombre de baby-foot disponibles</label><input type="number" min="1" max="100" value="${plan.tables}" onchange="planUpdate(-1,'tables',this.value)"></div><div class="field"><label>Intervalle entre phases (minutes)</label><input type="number" min="0" max="120" value="${plan.breakMin}" onchange="planUpdate(-1,'breakMin',this.value)"></div></div>`}
-function planningPage(){return `<div class="card"><h2>Simulation — Et si… ?</h2><p class="muted">Prépare les simples, doubles et tableaux A/B. Change le nombre de tables ou les durées : la projection est recalculée immédiatement, sans modifier les tournois enregistrés.</p>${planShared()}</div><div class="card"><div class="row between"><h2>Compétitions</h2><button onclick="planAdd()">+ Ajouter</button></div>${planCards()}</div>${planSummary(false)}`}
+function planningPage(){return `<div class="card"><h2>Simulation — Et si… ?</h2><p class="muted">Prépare les simples, doubles, tableaux A/B et Monster DYP. Change le nombre de tables ou les durées : la projection est recalculée immédiatement, sans modifier les tournois enregistrés.</p>${planShared()}</div><div class="card"><div class="row between"><h2>Compétitions</h2><button onclick="planAdd()">+ Ajouter</button></div>${planCards()}</div>${planSummary(false)}`}
 function progressLiveData(t){
  const all=t.matches||[],done=all.filter(m=>m.status==='done'),playing=all.filter(m=>m.status==='playing'),waiting=all.filter(m=>m.status!=='done'&&m.status!=='playing');
  const bye=done.filter(m=>m.bye),forfeit=done.filter(m=>m.forfait);
@@ -2446,7 +2473,7 @@ function progressIsFinal(t,m){return t.mode==='knockout'||t.mode==='challenge'||
 function progressProjection(t){
  const now=Date.now(),p=progressPrefsFor(t),d=progressLiveData(t);
  const openMonster=t.mode==='monster'&&t.roundLimit==null;
- const preview=openMonster&&!t.closed&&!t.abandoned&&!d.waiting.length&&!d.playing.length;
+ const preview=openMonster&&(!t.meetEveryone||monsterMissingOpponents(t))&&!t.closed&&!t.abandoned&&!d.waiting.length&&!d.playing.length;
  const present=(t.roster||[]).filter(player=>t.monsterMode!=='season'||t.presence?.[player.id]);
  const previewCount=preview?(t.dynamicSeason?Math.min(1,Math.floor(present.length/4)):Math.floor(present.length/4)):0;
  const projection=previewCount?{...t,matches:[...t.matches,...Array.from({length:previewCount},(_,i)=>({id:'projection-'+i,round:(t.currentRound||0)+1,status:'waiting'}))]}:t;
@@ -2468,15 +2495,27 @@ function progressProjection(t){
  return {p,d,cap,minutes,openMonster,preview,previewCount,finish:blocked?null:clock(minutes),poolFinish,futureRounds,futureFinal,now,linked:!!t.finalId,sharedBusy,blocked};
 }
 function progressSharedCard(){return ''}
+function monsterProgressSummary(t,q){
+ if(t.meetEveryone){
+  const {remaining,total}=monsterOpponentCoverage(t);
+  return 'Tour '+t.currentRound+' · '+(total-remaining)+'/'+total+' paires adverses jouées · '+remaining+' restantes';
+ }
+ if(t.monsterMode==='season'){
+  const present=t.roster.filter(player=>t.presence?.[player.id]).length;
+  return (t.dynamicSeason?'Journée sélectionnée':'Séance '+(q.preview?t.currentRound+1:t.currentRound))+' · '+present+' présents sur '+t.roster.length+' inscrits';
+ }
+ return 'Tour '+t.currentRound+(t.roundLimit==null?' · clôture manuelle':' sur '+t.roundLimit+' · '+q.futureRounds+' tour(s) à générer');
+}
 function progressLiveCard(t){
  const q=progressProjection(t),x=q.d,total=x.done.length+x.playing.length+x.waiting.length+Math.max(0,q.futureRounds)*Math.floor((t.roster?.length||0)/(t.mode==='monster'?4:2))+q.futureFinal;
  const pct=total?Math.round(100*x.done.length/total):0;
  const blocked=!!q.blocked;
  const names=m=>m.bye?'BYE':`${esc(participantName(t,m.a))} / ${esc(participantName(t,m.b))}`;
- return `<div class="card milft-progress-dashboard"><div class="row between"><h3>${esc(t.name||'Tournoi')}</h3><span class="pill">${pct}%</span></div>
+ return `<div class="card milft-progress-dashboard"><div class="row between"><h3>${esc(t.name||'Tournoi')}</h3>${q.openMonster?'':`<span class="pill">${pct}%</span>`}</div>
+ ${t.mode==='monster'?`<p><b>${monsterProgressSummary(t,q)}</b></p>`:''}
  <div class="milft-projection"><small>${q.openMonster?(q.preview?(t.monsterMode==='season'?'ESTIMATION DE LA PROCHAINE SÉANCE':'ESTIMATION DU PROCHAIN TOUR'):'FIN ESTIMÉE DES MATCHS PROGRAMMÉS'):'FIN PRÉVISIONNELLE DU TOURNOI'}</small><strong>${blocked?'Indisponible':q.preview&&!q.previewCount?'4 présents minimum':q.finish}</strong><span>${blocked?'Aucune table libre actuellement (pour ce tournoi) : estimation suspendue.':`Encore environ ${Math.floor(q.minutes/60)} h ${String(q.minutes%60).padStart(2,'0')} · estimation indicative`}</span></div>
  ${!blocked&&t.mode==='poules'?`<p><b>Fin estimée des qualifications :</b> ${q.poolFinish}${q.futureFinal?' · tableau final inclus dans la projection globale':''}</p>`:''}
- <p>${x.done.length} terminés · ${x.playing.length} en cours · ${x.waiting.length} en attente${q.futureRounds?' · '+q.futureRounds+' ronde(s) non générée(s)':''}${q.futureFinal?' · '+q.futureFinal+' matchs de tableau prévus':''}${q.linked?' · phase finale liée':''}</p>
+ <p>${x.done.length} terminés · ${x.playing.length} en cours · ${x.waiting.length} en attente${q.previewCount?' · '+q.previewCount+' match(s) estimé(s)':''}${q.futureRounds?' · '+q.futureRounds+' ronde(s) non générée(s)':''}${q.futureFinal?' · '+q.futureFinal+' matchs de tableau prévus':''}${q.linked?' · phase finale liée':''}</p>
  <div style="background:#dce3eb;height:9px;border-radius:9px;overflow:hidden;margin:10px 0"><div style="width:${pct}%;height:100%;background:#23845b"></div></div>
  <p><b>Baby-foot :</b> ${x.playing.length} occupés · ${q.cap} utilisables pour le calcul${blocked?' — vérifie la disponibilité des tables':''}</p>
  ${x.busy.length?`<details><summary>Rencontres en cours et timers</summary>${x.busy.map(z=>`<div class="item"><b>Baby ${esc(z.m.table||'?')}</b> — ${names(z.m)}<div class="muted">${z.elapsed===null?'Début non horodaté':Math.floor(z.elapsed)+' min écoulées · '+(z.remaining===0?'Durée moyenne dépassée':'environ '+Math.max(0,Math.ceil((progressIsFinal(t,z.m)?q.p.bracketMin:q.p.poolMin)-z.elapsed))+' min estimées')}</div></div>`).join('')}</details>`:''}
@@ -2496,7 +2535,7 @@ function milftTournamentProgress(){
  return '<section id="milft-tournament-progress" class="milft-progress-target"><div class="card"><h2>Avancement du tournoi</h2><p class="muted">Projection recalculée à chaque ouverture et résultat. Les ajustements ci-dessous ne changent pas le tournoi.</p></div>'+progressSharedCard()+progressLiveCard(t)+'</section>';
 }
 function progressLiveSection(){const items=db.tournaments.filter(t=>!t.closed&&!t.abandoned);return `<div class="card"><h2>Suivi automatique des tournois MILFT</h2><p class="muted">Chaque tournoi actif est projeté séparément avec ses propres baby-foot. Les timers démarrent à l’affectation d’une table (pour les nouvelles rencontres).</p><button class="mutedbtn" onclick="render()">↻ Actualiser les durées</button></div>${progressSharedCard()}${items.length?items.map(progressLiveCard).join(''):'<div class="card"><p class="muted">Aucun tournoi MILFT en cours.</p></div>'}`}
-function progressPage(){return progressLiveSection()+`<div class="card"><details class="milft-manual-progress"><summary>Avancement manuel — compétitions officielles</summary><p class="muted">Pour une compétition officielle, renseigne les rencontres terminées. Pour l'instant, ce suivi est manuel et indépendant de l'outil fédéral. Les chiffres sont conservés dans ce navigateur.</p>${planShared()}</div>${plan.events.map((e,i)=>{const c=planCount(e),pr=plan.progress[i]||{};return `<div class="card"><h3>${esc(e.name)}</h3><p class="muted">Départ prévu ${esc(e.start)} • ${c.pools+c.bracket+c.b} rencontres théoriques</p><div class="grid">${[['poolsDone','Qualifications',c.pools],['bracketDone','Tableau A',c.bracket],['bDone','Tableau B',c.b]].filter(x=>x[2]>0).map(([key,label,total])=>`<div class="field"><label>${label} — terminées / ${total}</label><input type="number" min="0" max="${total}" value="${pr[key]||0}" onchange="planProgress(${i},'${key}',this.value)"></div>`).join('')}</div></div>`}).join('')}${planSummary(true)}<div class="card"><button class="mutedbtn" onclick="planResetProgress()">Réinitialiser l'avancement</button></div></details></div>`}
+function progressPage(){return progressLiveSection()+`<div class="card"><details class="milft-manual-progress"><summary>Avancement manuel — compétitions officielles</summary><p class="muted">Pour une compétition officielle, renseigne les rencontres terminées. Pour l'instant, ce suivi est manuel et indépendant de l'outil fédéral. Les chiffres sont conservés dans ce navigateur.</p>${planShared()}</div>${plan.events.map((e,i)=>{const c=planCount(e),pr=plan.progress[i]||{};return `<div class="card"><h3>${esc(e.name)}</h3><p class="muted">Départ prévu ${esc(e.start)} • ${c.pools+c.bracket+c.b} rencontres théoriques</p><div class="grid">${[['poolsDone',e.format==='monster'?'Matchs Monster DYP':'Qualifications',c.pools],['bracketDone','Tableau A',c.bracket],['bDone','Tableau B',c.b]].filter(x=>x[2]>0).map(([key,label,total])=>`<div class="field"><label>${label} — terminées / ${total}</label><input type="number" min="0" max="${total}" value="${pr[key]||0}" onchange="planProgress(${i},'${key}',this.value)"></div>`).join('')}</div></div>`}).join('')}${planSummary(true)}<div class="card"><button class="mutedbtn" onclick="planResetProgress()">Réinitialiser l'avancement</button></div></details></div>`}
 
 /* MILFT V1.1 preview : public display via same-PC opener messaging, no cloud dependency. */
 let milftPublicWindow=null;
