@@ -1524,6 +1524,21 @@ function milftEventRootId(t){
  }
  return t.id;
 }
+function milftRenameTournament(id){
+ const t=db.tournaments.find(x=>x.id===id);
+ if(!t)return;
+ const entered=prompt('Nouveau nom du tournoi',t.name);
+ if(entered===null)return;
+ const name=entered.trim();
+ if(!name)return alert('Indique un nom pour le tournoi.');
+ if(name===t.name)return;
+ const linked=db.tournaments.filter(phase=>phase!==t&&milftEventRootId(phase)===t.id);
+ for(const phase of linked){
+  if(phase.bracketLetter==='A'||phase.bracketLetter==='B')phase.name=name+' — Tableau '+phase.bracketLetter;
+ }
+ t.name=name;
+ save();flash('Nom du tournoi mis à jour.');
+}
 function activeTournamentsPage(){
  // Une seule fiche par evenement ; conserver les poules closes dans le bilan si A/B continue.
  const groups=new Map();
@@ -1541,7 +1556,13 @@ function activeTournamentsPage(){
   const done=counted.reduce((n,x)=>n+milftEventMatches(x).filter(m=>m.status==='done').length,0);
   const nav=phases.length>1?'<div class="row milft-phase-list-nav" style="gap:6px;flex-wrap:wrap">'+phases.filter(x=>!x.abandoned).map(x=>'<button class="mutedbtn" onclick="openTournament(\''+x.id+'\')">'+(x.mode==='poules'?'Poules':x.bracketLetter?'Tableau '+x.bracketLetter:'Tableau')+(x.closed?' ✓':'')+'</button>').join('')+'</div>':'';
   const target=milftPreferredResumePhase(available);
-  return {unfinished,date:root.date||'',html:'<div class="item milft-tournament-list-item"><b>'+title(root)+'</b><p class="muted">'+done+'/'+count+' rencontres terminées'+(phases.length>1?' · Phases liées':'')+'</p>'+nav+'<button onclick="openTournament(\''+target.id+'\')">'+(unfinished?'Reprendre':'Voir / clôturer')+'</button></div>'};
+  const kind=root.mode==='monster'?(root.monsterMode==='season'?'Championnat saisonnier':'Mini-championnat'):'';
+  return {unfinished,date:root.date||'',html:`<div class="item milft-tournament-list-item">
+   <b>${title(root)}</b>
+   <p class="muted">${kind?kind+' · ':''}${done}/${count} rencontres terminées${phases.length>1?' · Phases liées':''}</p>
+   ${nav}<div class="row" style="flex-wrap:wrap;gap:6px">
+   <button onclick="openTournament(this.dataset.id)" data-id="${esc(target.id)}">${unfinished?'Reprendre':'Voir / clôturer'}</button>
+   <button type="button" class="mutedbtn" onclick="milftRenameTournament(this.dataset.id)" data-id="${esc(root.id)}">Renommer</button></div></div>`};
  }).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
  const items=entries.filter(x=>x.unfinished),toClose=entries.filter(x=>!x.unfinished);
  return '<div class="card"><h2>Tournois en cours</h2><p class="muted">'+items.length+' compétition(s) à poursuivre</p>'+items.map(x=>x.html).join('')+(items.length?'':'<p>Aucune rencontre en attente.</p>')+(toClose.length?'<div class="card milft-to-close"><h3>'+toClose.length+' tournoi(s) à clôturer</h3>'+toClose.map(x=>x.html).join('')+'</div>':'')+'<button class="mutedbtn" onclick="setTab(\'new\')">Créer un tournoi</button></div>';
